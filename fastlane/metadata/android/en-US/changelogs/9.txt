@@ -1,0 +1,1 @@
+Added spread splitting: landscape pages from two-page spread scans are automatically split into right and left halves, shown one at a time in right-to-left order. Use the spread button in the bottom bar to switch between Auto / On / Off per score.

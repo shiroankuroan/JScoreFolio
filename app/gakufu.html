@@ -348,6 +348,7 @@
             <li>右側の道具（エディットツール）自体も、上部の点々のつまみをドラッグすると、画面内の好きな場所へ動かせます（位置は次回も保持されます）。つまみをダブルタップすると、元の位置（右側の中央）に戻ります。</li>
             <li>「直線」は縦・横にそろえて引けます。「ペン」は自由な線です。</li>
             <li>LEKATOペダルは、矢印キーやPageUp / PageDownを送るモードでページ送りできます（向きは楽譜画面の「設定」で変更）。</li>
+            <li>見開きでスキャンされた横長のページ（1ページに2ページ分の楽譜が入っているもの）は、自動で左右に分け、右半分→左半分の順に1ページずつ表示します。下のバーの「見開き」ボタンで、自動／ON（常に分ける）／OFF（分けない）を楽譜ごとに切り替えられます。書き込みは元のページ基準で保存されるため、分け方を変えても位置はずれません。PDF書き出しでも、分けられた半分がそれぞれ1ページになります。</li>
             <li>ページの境目で演奏が途切れるときは、下のバーの「半ページ」を ON にしてください。送りが半ページずつになり、ページ全体の表示と「前のページの後半＋次のページの前半」の境目表示が交互に出ます。境目表示の間は書き込みはできず、表示とページ送りだけになります。</li>
             <li>書き込みは元のPDFには直接反映されません（アプリ内で重ねて保存されます）。書き込み入りのPDFが必要なときは、楽譜を開いて上のバーの「PDF書き出し」から、書き込みを合成した新しいPDFを保存できます。</li>
             <li>ファイル選択画面でPDFがグレー表示になって選べないときは、選択画面で「ダウンロード」などの保存場所を開いてから選んでください（保存場所によって表示が変わります）。</li>
@@ -424,6 +425,7 @@
         <button type="button" id="btn-prev" class="btn-foot" aria-label="前のページ">◀ 前</button>
         <button type="button" id="btn-next" class="btn-foot" aria-label="次のページ">次 ▶</button>
         <div class="spacer"></div>
+        <button type="button" id="btn-spread" class="btn-foot-sm on" aria-label="見開き分割の切り替え（自動・ON・OFF）">見開き 自動</button>
         <button type="button" id="btn-half" class="btn-foot-sm" aria-pressed="false" aria-label="半ページ送りモード切り替え">半ページ OFF</button>
         <button type="button" id="btn-crop" class="btn-foot-sm on" aria-pressed="true" aria-label="余白カット切り替え">余白カット ON</button>
         <div class="seg-group" role="group" aria-label="拡大縮小">
@@ -506,6 +508,10 @@
         <fieldset>
           <legend>操作ボタンの表示</legend>
           <p class="note">「見る」モードで画面の中央あたりをタップすると、上のバー・右側の道具・下のバーがまとめて隠れ、楽譜だけが表示されます。もう一度中央をタップすると戻ります。楽譜はドラッグでは動きません。拡大・縮小は2本指のピンチ、または下のバーの ＋／－ で行います。</p>
+        </fieldset>
+        <fieldset>
+          <legend>見開き分割</legend>
+          <p class="note">見開きでスキャンされた横長のページは、自動で左右に分け、縦譜の読み順どおり右半分→左半分の順に1ページずつ表示します。下のバーの「見開き」ボタンを押すと、自動→ON（横長でなくても常に分ける）→OFF（分けない）の順に切り替わり、楽譜ごとに保持されます。書き込みは元のPDFページ基準で保存されるため、分割の有無で位置はずれません。半ページ送りと併用した場合は、分けられた半分どうしの境目でも境目表示になります。PDF書き出しでは、分けられた半分がそれぞれ1ページとして書き出されます。</p>
         </fieldset>
         <fieldset>
           <legend>半ページ送り</legend>
@@ -4715,15 +4721,21 @@ t)).default()}catch(e){warn(`JpxImage#getJsModule: ${e}`)}e(a)}static async#E(e,
       }
 
       /* ---------------- ink (margin) detection ---------------- */
-      function detectInkBox(canvas) {
+      /* Ink box in full-page normalized coordinates. With rx0/rx1 given,
+         only that vertical slice of the page is examined (used for the
+         two halves of a spread page); the returned box is still in
+         full-page coordinates. */
+      function detectInkBox(canvas, rx0, rx1) {
+        rx0 = typeof rx0 === "number" ? rx0 : 0;
+        rx1 = typeof rx1 === "number" ? rx1 : 1;
         var probeW = 220;
-        var probeH = Math.max(1, Math.round((canvas.height / canvas.width) * probeW));
+        var probeH = Math.max(1, Math.round((canvas.height / (canvas.width * (rx1 - rx0))) * probeW));
         var probe = document.createElement("canvas");
         probe.width = probeW;
         probe.height = probeH;
         var pctx = probe.getContext("2d", { willReadFrequently: true });
         if (!pctx) return null;
-        pctx.drawImage(canvas, 0, 0, probeW, probeH);
+        pctx.drawImage(canvas, rx0 * canvas.width, 0, (rx1 - rx0) * canvas.width, canvas.height, 0, 0, probeW, probeH);
         var data = pctx.getImageData(0, 0, probeW, probeH).data;
         function lum(i) {
           return 0.2126 * (data[i] || 0) + 0.7152 * (data[i + 1] || 0) + 0.0722 * (data[i + 2] || 0);
@@ -4745,8 +4757,11 @@ t)).default()}catch(e){warn(`JpxImage#getJsModule: ${e}`)}e(a)}static async#E(e,
           }
         }
         if (maxX < 0 || ink < probeW * probeH * 0.0005) return null;
-        var box = { x0: minX / probeW, y0: minY / probeH, x1: (maxX + 1) / probeW, y1: (maxY + 1) / probeH };
-        if (box.x0 < 0.01 && box.y0 < 0.01 && box.x1 > 0.99 && box.y1 > 0.99) return null;
+        var box = {
+          x0: rx0 + (minX / probeW) * (rx1 - rx0), y0: minY / probeH,
+          x1: rx0 + ((maxX + 1) / probeW) * (rx1 - rx0), y1: (maxY + 1) / probeH,
+        };
+        if (box.x0 < rx0 + 0.01 && box.y0 < 0.01 && box.x1 > rx1 - 0.01 && box.y1 > 0.99) return null;
         return box;
       }
       function padInkBox(box, pad) {
@@ -4829,6 +4844,16 @@ t)).default()}catch(e){warn(`JpxImage#getJsModule: ${e}`)}e(a)}static async#E(e,
         currentPdfPage: null,
         halfMode: false,
         boundary: false,
+        // Spread (見開き) splitting: logical pages ("units"). A landscape
+        // PDF page holding two score pages becomes two units, right half
+        // first (side 0), then left half (side 1); side -1 = unsplit.
+        // Annotations stay keyed by PDF page in full-page coordinates,
+        // so toggling the split never moves existing writing.
+        spreadMode: "auto", // "auto" | "on" | "off", kept per document
+        units: [],
+        unit: 0,
+        pageDimsList: [],
+        halfCropCache: new Map(),
         boundaryNextPdfPage: null,
         boundaryViews: null,
         itemsByPage: {},
@@ -4905,7 +4930,94 @@ t)).default()}catch(e){warn(`JpxImage#getJsModule: ${e}`)}e(a)}static async#E(e,
          S.boundary marks the boundary view; S.page is then the earlier
          (previous) of the two pages shown. */
       function isBoundary() {
-        return !!(S.halfMode && S.boundary && S.pdfDoc && S.page >= 1 && S.page < S.pageCount);
+        return !!(S.halfMode && S.boundary && S.pdfDoc && S.units.length > 1 && S.unit >= 0 && S.unit < S.units.length - 1);
+      }
+
+      /* ---------------- spread (見開き) splitting ----------------
+         A page scanned as a two-page spread is landscape; splitting it
+         into right/left halves and showing one half at a time makes it
+         behave like ordinary portrait pages. Vertical scores are read
+         right-to-left, so the right half is the earlier page. "auto"
+         splits landscape pages, "on" splits every page, "off" none.
+         The choice is manual per document and overrides auto. */
+      function spreadApplies(w, h) {
+        if (S.spreadMode === "on") return true;
+        if (S.spreadMode === "off") return false;
+        if (!w || !h) return false;
+        var ratio = w / h;
+        return ratio > 1.15 && ratio < 2.2;
+      }
+      function buildUnits() {
+        var units = [];
+        (S.pageDimsList || []).forEach(function (d, i) {
+          if (d && spreadApplies(d.w, d.h)) {
+            units.push({ pdfPage: i + 1, side: 0 }); // right half first
+            units.push({ pdfPage: i + 1, side: 1 }); // then left half
+          } else {
+            units.push({ pdfPage: i + 1, side: -1 });
+          }
+        });
+        S.units = units;
+        if (S.unit >= units.length) S.unit = Math.max(0, units.length - 1);
+        if (S.unit < 0) S.unit = 0;
+        var u = units[S.unit];
+        if (u) S.page = u.pdfPage;
+        return units;
+      }
+      function currentUnit() {
+        return S.units[S.unit] || { pdfPage: S.page, side: -1 };
+      }
+      function nextUnit() {
+        return S.units[S.unit + 1] || null;
+      }
+      /* The slice of the PDF page a unit occupies (full-page coords). */
+      function unitRegion(unit) {
+        if (!unit || unit.side < 0) return FULL_BOX;
+        return unit.side === 0
+          ? { x0: 0.5, y0: 0, x1: 1, y1: 1 }
+          : { x0: 0, y0: 0, x1: 0.5, y1: 1 };
+      }
+      /* Cache the ink box of a rendered full page and of each half. */
+      function cacheCrop(pageNum, canvas) {
+        if (!S.cropCache.has(pageNum)) S.cropCache.set(pageNum, detectInkBox(canvas));
+        [0, 1].forEach(function (side) {
+          var key = pageNum + ":" + side;
+          if (!S.halfCropCache.has(key)) {
+            S.halfCropCache.set(key, side === 0
+              ? detectInkBox(canvas, 0.5, 1)
+              : detectInkBox(canvas, 0, 0.5));
+          }
+        });
+      }
+      /* View box for a unit: its region, margin-cropped within the half
+         when crop is on (per-half ink box, falling back to the whole
+         page's ink box intersected with the region). */
+      function unitView(unit) {
+        var region = unitRegion(unit);
+        if (!S.cropOn || !unit) return region;
+        var raw;
+        if (unit.side >= 0) {
+          raw = S.halfCropCache.get(unit.pdfPage + ":" + unit.side);
+          if (raw === undefined) raw = S.cropCache.get(unit.pdfPage);
+        } else {
+          raw = S.cropCache.get(unit.pdfPage);
+        }
+        if (!raw) return region;
+        var padded = padInkBox(raw, CROP_PAD);
+        var box = {
+          x0: Math.max(region.x0, padded.x0), y0: Math.max(region.y0, padded.y0),
+          x1: Math.min(region.x1, padded.x1), y1: Math.min(region.y1, padded.y1),
+        };
+        if (box.x1 - box.x0 < 0.02 || box.y1 - box.y0 < 0.02) return region;
+        return box;
+      }
+      function spreadModeKey(docId) { return "score-viewer:spread-mode:" + docId; }
+      function loadSpreadMode(docId) {
+        try {
+          var v = localStorage.getItem(spreadModeKey(docId));
+          if (v === "on" || v === "off" || v === "auto") return v;
+        } catch (e) { /* ignore */ }
+        return "auto";
       }
 
       function currentItems() { return S.itemsByPage[S.page] || []; }
@@ -5172,6 +5284,8 @@ t)).default()}catch(e){warn(`JpxImage#getJsModule: ${e}`)}e(a)}static async#E(e,
           localStorage.setItem(SESSION_KEY, JSON.stringify({
             docId: S.docId,
             page: S.page,
+            unit: S.unit,
+            side: currentUnit().side,
             boundary: !!S.boundary,
           }));
         } catch (e) { /* storage unavailable */ }
@@ -5194,7 +5308,7 @@ t)).default()}catch(e){warn(`JpxImage#getJsModule: ${e}`)}e(a)}static async#E(e,
         var rec = null;
         try { rec = await dbGetDocument(sess.docId); } catch (e) { rec = null; }
         if (!rec) { clearSession(); return; } // score was deleted: start normally
-        await openViewer(sess.docId, { page: sess.page, boundary: sess.boundary });
+        await openViewer(sess.docId, { page: sess.page, unit: sess.unit, side: sess.side, boundary: sess.boundary });
       }
 
       async function openViewer(docId, restore) {
@@ -5222,6 +5336,11 @@ t)).default()}catch(e){warn(`JpxImage#getJsModule: ${e}`)}e(a)}static async#E(e,
         }
         S.boundaryViews = null;
         S.itemsByPage = {};
+        S.spreadMode = loadSpreadMode(docId);
+        S.units = [];
+        S.unit = 0;
+        S.pageDimsList = [];
+        S.halfCropCache = new Map();
         S.cropCache = new Map();
         S.pageCache = new Map();
         S.pageObjects = new Map();
@@ -5256,7 +5375,35 @@ t)).default()}catch(e){warn(`JpxImage#getJsModule: ${e}`)}e(a)}static async#E(e,
           S.pdfDoc = doc;
           S.pageCount = doc.numPages;
           if (S.page > S.pageCount) S.page = S.pageCount;
-          if (S.page >= S.pageCount) S.boundary = false;
+          // Page sizes for every page, so spread (landscape) pages can
+          // be split into logical right/left pages up front.
+          S.pageDimsList = [];
+          for (var pn = 1; pn <= doc.numPages; pn++) {
+            var pp = await getPdfPage(pn);
+            if (S.docId !== docId) return;
+            var pv = pp.getViewport({ scale: 1 });
+            S.pageDimsList.push({ w: pv.width, h: pv.height });
+          }
+          buildUnits();
+          // Restore position: prefer the saved logical page, else the
+          // first unit of the saved PDF page (matching side if split).
+          var restored = false;
+          if (restore && typeof restore.unit === "number" && S.units[restore.unit]) {
+            S.unit = restore.unit;
+            restored = true;
+          } else if (restore && restore.page) {
+            for (var ui = 0; ui < S.units.length; ui++) {
+              if (S.units[ui].pdfPage === S.page &&
+                  (typeof restore.side !== "number" || S.units[ui].side === restore.side || S.units[ui].side < 0)) {
+                S.unit = ui;
+                restored = true;
+                break;
+              }
+            }
+          }
+          if (!restored) S.unit = 0;
+          S.page = currentUnit().pdfPage;
+          if (S.unit >= S.units.length - 1) S.boundary = false;
           await loadCurrentPage();
           saveSession();
           startPreload();
@@ -5341,7 +5488,14 @@ t)).default()}catch(e){warn(`JpxImage#getJsModule: ${e}`)}e(a)}static async#E(e,
          page turns reset the user zoom to 1), mirroring layoutStage(). */
       function fitBucketFor(pageNum, w, h) {
         if (!S.size.w || !S.size.h || !w || !h) return 1;
+        // Narrowest logical view of this page (a spread half is shown
+        // enlarged, so it needs a sharper render than the full page).
         var view = viewForPage(pageNum);
+        S.units.forEach(function (u) {
+          if (u.pdfPage !== pageNum) return;
+          var uv = unitView(u);
+          if ((uv.x1 - uv.x0) < (view.x1 - view.x0)) view = uv;
+        });
         var fit = Math.min(
           S.size.w / ((view.x1 - view.x0) * w),
           S.size.h / ((view.y1 - view.y0) * h)
@@ -5378,9 +5532,7 @@ t)).default()}catch(e){warn(`JpxImage#getJsModule: ${e}`)}e(a)}static async#E(e,
         ctx.fillStyle = "#ffffff";
         ctx.fillRect(0, 0, c.width, c.height);
         await pdfPage.render({ canvasContext: ctx, viewport: vp }).promise;
-        if (!S.cropCache.has(pageNum)) {
-          S.cropCache.set(pageNum, detectInkBox(c));
-        }
+        cacheCrop(pageNum, c);
         var prev = S.pageCache.get(pageNum);
         if (prev && prev.bucket > bucket) return prev;
         var entry = { canvas: c, bucket: bucket, rs: rs };
@@ -5414,7 +5566,7 @@ t)).default()}catch(e){warn(`JpxImage#getJsModule: ${e}`)}e(a)}static async#E(e,
             // Pages on screen right now are left to the viewer's own
             // render (which fills the same cache) — never render the
             // same page in two places at once.
-            var onScreen = n === S.page || (isBoundary() && n === S.page + 1);
+            var onScreen = n === S.page || (isBoundary() && nextUnit() && n === nextUnit().pdfPage);
             if (!S.pageCache.has(n) && !onScreen) {
               var pdfPage = await getPdfPage(n);
               if (seq !== preloadSeq || S.pdfDoc !== doc) return;
@@ -5433,7 +5585,7 @@ t)).default()}catch(e){warn(`JpxImage#getJsModule: ${e}`)}e(a)}static async#E(e,
                   pctx.fillRect(0, 0, pc.width, pc.height);
                   await pdfPage.render({ canvasContext: pctx, viewport: pvp }).promise;
                   if (seq !== preloadSeq || S.pdfDoc !== doc) return;
-                  S.cropCache.set(n, detectInkBox(pc));
+                  cacheCrop(n, pc);
                 }
               }
               var bucket = fitBucketFor(n, base.width, base.height);
@@ -5464,8 +5616,8 @@ t)).default()}catch(e){warn(`JpxImage#getJsModule: ${e}`)}e(a)}static async#E(e,
 
       async function loadBoundary() {
         var doc = S.pdfDoc;
-        var prevNum = S.page;
-        var nextNum = S.page + 1;
+        var prevNum = currentUnit().pdfPage;
+        var nextNum = nextUnit() ? nextUnit().pdfPage : prevNum;
         var pPrev = await getPdfPage(prevNum);
         if (S.pdfDoc !== doc) return;
         var pNext = await getPdfPage(nextNum);
@@ -5478,7 +5630,7 @@ t)).default()}catch(e){warn(`JpxImage#getJsModule: ${e}`)}e(a)}static async#E(e,
         if (changed) buildStage();
         showStageMsg(null);
         S.boundaryViews = null;
-        S.cropBox = viewForPage(prevNum) === FULL_BOX ? null : viewForPage(prevNum);
+        S.cropBox = unitView(currentUnit());
         S.lastZoomBucket = 0; // force re-render
         layoutStage();
         renderPageCanvas();
@@ -5500,8 +5652,7 @@ t)).default()}catch(e){warn(`JpxImage#getJsModule: ${e}`)}e(a)}static async#E(e,
         var changed = !S.pageDims || S.pageDims.w !== vp.width || S.pageDims.h !== vp.height;
         S.pageDims = { w: vp.width, h: vp.height };
         if (changed) buildStage();
-        var raw = S.cropCache.get(S.page);
-        S.cropBox = raw ? padInkBox(raw, CROP_PAD) : null;
+        S.cropBox = unitView(currentUnit());
         if (!changed) showStageMsg(null);
         S.lastZoomBucket = 0; // force re-render
         layoutStage();
@@ -5523,7 +5674,7 @@ t)).default()}catch(e){warn(`JpxImage#getJsModule: ${e}`)}e(a)}static async#E(e,
       }
 
       function currentView() {
-        return S.cropOn && S.cropBox ? S.cropBox : FULL_BOX;
+        return S.cropBox || unitView(currentUnit());
       }
       function fitZoom() {
         if (!pageW() || !S.size.w) return 1;
@@ -5537,16 +5688,17 @@ t)).default()}catch(e){warn(`JpxImage#getJsModule: ${e}`)}e(a)}static async#E(e,
 
       /* Combined size (in points) of the two half views, and its fit zoom. */
       function halfCombined() {
-        var pv = S.boundaryViews ? S.boundaryViews.prev : viewForPage(S.page);
-        var nv = S.boundaryViews ? S.boundaryViews.next : viewForPage(S.page + 1);
-        var pw = pageW(), ph = pageH();
-        var prevHalfW = ((pv.x1 - pv.x0) * pw) / 2;
-        var nextHalfW = ((nv.x1 - nv.x0) * pw) / 2;
+        var pv = S.boundaryViews ? S.boundaryViews.prev : unitView(currentUnit());
+        var nv = S.boundaryViews ? S.boundaryViews.next : unitView(nextUnit());
+        var pd = S.pageDimsList[currentUnit().pdfPage - 1] || S.pageDims || { w: pageW(), h: pageH() };
+        var nd = (nextUnit() && S.pageDimsList[nextUnit().pdfPage - 1]) || pd;
+        var prevHalfW = ((pv.x1 - pv.x0) * pd.w) / 2;
+        var nextHalfW = ((nv.x1 - nv.x0) * nd.w) / 2;
         return {
           prev: pv, next: nv,
           prevHalfW: prevHalfW, nextHalfW: nextHalfW,
           w: prevHalfW + nextHalfW,
-          h: Math.max((pv.y1 - pv.y0) * ph, (nv.y1 - nv.y0) * ph),
+          h: Math.max((pv.y1 - pv.y0) * pd.h, (nv.y1 - nv.y0) * nd.h),
         };
       }
       function layoutHalf() {
@@ -5607,8 +5759,11 @@ t)).default()}catch(e){warn(`JpxImage#getJsModule: ${e}`)}e(a)}static async#E(e,
         var nextPage = S.boundaryNextPdfPage;
         if (!prevPage || !nextPage || !S.pageDims) return;
         var seq = ++boundaryRenderSeq;
-        var prevNum = S.page;
-        var nextNum = S.page + 1;
+        var prevUnit = currentUnit();
+        var nxtUnit = nextUnit();
+        if (!nxtUnit) return;
+        var prevNum = prevUnit.pdfPage;
+        var nextNum = nxtUnit.pdfPage;
         var dpr = Math.min(window.devicePixelRatio || 1, 2);
         var rs = Math.max(0.5, S.lastZoomBucket * dpr);
         rs = Math.min(rs, 4200 / pageW(), 4200 / pageH(), 4);
@@ -5642,13 +5797,10 @@ t)).default()}catch(e){warn(`JpxImage#getJsModule: ${e}`)}e(a)}static async#E(e,
           return; // superseded or failed render
         }
         if (!rPrev || !rNext) return;
-        if (seq !== boundaryRenderSeq || !isBoundary() || S.page !== prevNum) return;
-        [prevNum, nextNum].forEach(function (num, i) {
-          if (!S.cropCache.has(num)) {
-            S.cropCache.set(num, detectInkBox(i === 0 ? rPrev.canvas : rNext.canvas));
-          }
-        });
-        S.boundaryViews = { prev: viewForPage(prevNum), next: viewForPage(nextNum) };
+        if (seq !== boundaryRenderSeq || !isBoundary() || currentUnit() !== prevUnit) return;
+        cacheCrop(prevNum, rPrev.canvas);
+        cacheCrop(nextNum, rNext.canvas);
+        S.boundaryViews = { prev: unitView(prevUnit), next: unitView(nxtUnit) };
         function fillPane(canvasEl, rendered, region, items, dims) {
           var src = rendered.canvas;
           var sx = region.x0 * src.width;
@@ -5706,11 +5858,11 @@ t)).default()}catch(e){warn(`JpxImage#getJsModule: ${e}`)}e(a)}static async#E(e,
           var bctx = canvas.getContext("2d");
           if (!bctx) return;
           bctx.drawImage(cached.canvas, 0, 0);
-          if (!S.cropCache.has(pageAtRender)) {
-            S.cropCache.set(pageAtRender, detectInkBox(canvas));
+          cacheCrop(pageAtRender, canvas);
+          if (S.page === pageAtRender) {
+            S.cropBox = unitView(currentUnit());
+            layoutStage();
           }
-          var rawC = S.cropCache.get(pageAtRender);
-          S.cropBox = rawC ? padInkBox(rawC, CROP_PAD) : null;
           return;
         }
         if (renderTask) { try { renderTask.cancel(); } catch (e) {} }
@@ -5732,13 +5884,11 @@ t)).default()}catch(e){warn(`JpxImage#getJsModule: ${e}`)}e(a)}static async#E(e,
         if (S.page !== pageAtRender) return;
         // Keep this render as the page's cache entry for later turns.
         storePageCache(pageAtRender, canvas, neededBucket, rs);
-        if (!S.cropCache.has(pageAtRender)) {
-          var raw = detectInkBox(canvas);
-          S.cropCache.set(pageAtRender, raw);
-          if (S.page === pageAtRender) {
-            S.cropBox = raw ? padInkBox(raw, CROP_PAD) : null;
-            layoutStage();
-          }
+        var hadCrop = S.cropCache.has(pageAtRender);
+        cacheCrop(pageAtRender, canvas);
+        if (!hadCrop && S.page === pageAtRender) {
+          S.cropBox = unitView(currentUnit());
+          layoutStage();
         }
       }
 
@@ -5880,12 +6030,12 @@ t)).default()}catch(e){warn(`JpxImage#getJsModule: ${e}`)}e(a)}static async#E(e,
 
       /* ---------------- page turning + pedal ---------------- */
       function goNext() {
-        if (S.pageCount && S.page >= S.pageCount) return;
+        if (!S.units.length || S.unit >= S.units.length - 1) return;
         if (S.halfMode && !S.boundary) {
           S.boundary = true; // full page -> boundary with the next page
         } else {
           if (S.halfMode) S.boundary = false; // boundary -> next full page
-          S.page += 1;
+          S.unit += 1;
         }
         onPageChanged();
       }
@@ -5895,12 +6045,13 @@ t)).default()}catch(e){warn(`JpxImage#getJsModule: ${e}`)}e(a)}static async#E(e,
           onPageChanged();
           return;
         }
-        if (S.page <= 1) return;
-        S.page -= 1;
+        if (S.unit <= 0) return;
+        S.unit -= 1;
         if (S.halfMode) S.boundary = true; // full page -> boundary before it
         onPageChanged();
       }
       function onPageChanged() {
+        S.page = currentUnit().pdfPage;
         S.pan = { x: 0, y: 0 };
         S.userZoom = 1;
         S.draft = null;
@@ -5925,6 +6076,37 @@ t)).default()}catch(e){warn(`JpxImage#getJsModule: ${e}`)}e(a)}static async#E(e,
         S.userZoom = 1;
         S.draft = null;
         updateFooter();
+        syncBoundaryUI();
+        if (S.screen === "viewer" && S.pdfDoc) loadCurrentPage();
+      }
+
+      /* Manual spread override: auto -> on -> off -> auto, per document.
+         Rebuilds the logical pages and stays on the same PDF page (and
+         the same half, when it is still split). Annotations are keyed
+         by PDF page, so nothing written moves. */
+      function setSpreadMode(mode) {
+        S.spreadMode = mode;
+        if (S.docId != null) {
+          try { localStorage.setItem(spreadModeKey(S.docId), mode); } catch (e) { /* ignore */ }
+        }
+        var keepPage = S.page;
+        var keepSide = currentUnit().side;
+        buildUnits();
+        var idx = 0;
+        for (var i = 0; i < S.units.length; i++) {
+          if (S.units[i].pdfPage === keepPage &&
+              (S.units[i].side === keepSide || S.units[i].side < 0)) { idx = i; break; }
+          if (S.units[i].pdfPage === keepPage) idx = i;
+        }
+        S.unit = idx;
+        S.page = currentUnit().pdfPage;
+        S.boundary = false;
+        S.pan = { x: 0, y: 0 };
+        S.userZoom = 1;
+        S.draft = null;
+        saveSession();
+        updateFooter();
+        updateHeader();
         syncBoundaryUI();
         if (S.screen === "viewer" && S.pdfDoc) loadCurrentPage();
       }
@@ -6617,12 +6799,15 @@ t)).default()}catch(e){warn(`JpxImage#getJsModule: ${e}`)}e(a)}static async#E(e,
 
       /* ---------------- header / footer / tools UI ---------------- */
       function updateHeader() {
-        if (S.pageCount <= 0) {
+        var total = S.units.length || S.pageCount;
+        if (total <= 0) {
           $("page-info").textContent = "読み込み中";
         } else if (isBoundary()) {
-          $("page-info").textContent = S.page + "–" + (S.page + 1) + " / " + S.pageCount + " ページ（境目）";
+          $("page-info").textContent = (S.unit + 1) + "–" + (S.unit + 2) + " / " + total + " ページ（境目）";
         } else {
-          $("page-info").textContent = S.page + " / " + S.pageCount + " ページ" + (S.halfMode ? "（半ページ送り）" : "");
+          var side = currentUnit().side;
+          var sideLabel = side === 0 ? "（見開き・右）" : side === 1 ? "（見開き・左）" : "";
+          $("page-info").textContent = (S.unit + 1) + " / " + total + " ページ" + sideLabel + (S.halfMode ? "（半ページ送り）" : "");
         }
         setSaveState(S.saveState);
       }
@@ -6632,8 +6817,12 @@ t)).default()}catch(e){warn(`JpxImage#getJsModule: ${e}`)}e(a)}static async#E(e,
         $("btn-zoom-in").disabled = S.userZoom >= 3;
       }
       function updateFooter() {
-        $("btn-prev").disabled = isBoundary() ? false : S.page <= 1;
-        $("btn-next").disabled = S.pageCount === 0 || S.page >= S.pageCount;
+        $("btn-prev").disabled = isBoundary() ? false : S.unit <= 0;
+        $("btn-next").disabled = !S.units.length || S.unit >= S.units.length - 1;
+        var spreadBtn = $("btn-spread");
+        spreadBtn.textContent = "見開き " + (S.spreadMode === "auto" ? "自動" : S.spreadMode === "on" ? "ON" : "OFF");
+        spreadBtn.classList.toggle("on", S.spreadMode !== "off");
+        spreadBtn.setAttribute("aria-pressed", S.spreadMode !== "off" ? "true" : "false");
         var halfBtn = $("btn-half");
         halfBtn.textContent = "半ページ " + (S.halfMode ? "ON" : "OFF");
         halfBtn.setAttribute("aria-pressed", S.halfMode ? "true" : "false");
@@ -6820,30 +7009,60 @@ t)).default()}catch(e){warn(`JpxImage#getJsModule: ${e}`)}e(a)}static async#E(e,
         exportBusy = true;
         var btn = $("btn-export");
         var doc = S.pdfDoc;
-        var totalPages = doc.numPages;
+        // Export follows the on-screen logical pages: a split spread
+        // half becomes one exported page (right half, then left half),
+        // with that page's annotations composited in place.
+        var exportUnits = S.units.length ? S.units : [];
+        if (!exportUnits.length) {
+          for (var fn = 1; fn <= doc.numPages; fn++) exportUnits.push({ pdfPage: fn, side: -1 });
+        }
+        var totalPages = exportUnits.length;
         btn.disabled = true;
         try {
           var pages = [];
           for (var n = 1; n <= totalPages; n++) {
             btn.textContent = "書き出し中 " + n + "/" + totalPages;
-            var page = await doc.getPage(n);
+            var unit = exportUnits[n - 1];
+            var page = await doc.getPage(unit.pdfPage);
             var base = page.getViewport({ scale: 1 });
             var scale = Math.min(2, 4200 / base.width, 4200 / base.height);
             var vp = page.getViewport({ scale: scale });
+            var full = document.createElement("canvas");
+            full.width = Math.round(vp.width);
+            full.height = Math.round(vp.height);
+            var fctx = full.getContext("2d");
+            if (!fctx) throw new Error("描画できませんでした");
+            fctx.fillStyle = "#ffffff";
+            fctx.fillRect(0, 0, full.width, full.height);
+            await page.render({ canvasContext: fctx, viewport: vp }).promise;
+            var region = unitRegion(unit);
+            var sx = Math.round(region.x0 * full.width);
+            var sw = Math.max(1, Math.round((region.x1 - region.x0) * full.width));
             var canvas = document.createElement("canvas");
-            canvas.width = Math.round(vp.width);
-            canvas.height = Math.round(vp.height);
+            canvas.width = sw;
+            canvas.height = full.height;
             var ctx = canvas.getContext("2d");
             if (!ctx) throw new Error("描画できませんでした");
             ctx.fillStyle = "#ffffff";
             ctx.fillRect(0, 0, canvas.width, canvas.height);
-            await page.render({ canvasContext: ctx, viewport: vp }).promise;
-            drawAnnotationsOnCanvas(ctx, S.itemsByPage[n] || [], base.width, base.height, scale);
+            ctx.drawImage(full, sx, 0, sw, full.height, 0, 0, sw, full.height);
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(0, 0, canvas.width, canvas.height);
+            ctx.clip();
+            ctx.translate(-sx, 0);
+            drawAnnotationsOnCanvas(ctx, S.itemsByPage[unit.pdfPage] || [], base.width, base.height, scale);
+            ctx.restore();
             pages.push({
               jpeg: dataUrlBytes(canvas.toDataURL("image/jpeg", 0.92)),
-              w: base.width, h: base.height, pxW: canvas.width, pxH: canvas.height,
+              w: base.width * (region.x1 - region.x0), h: base.height,
+              pxW: canvas.width, pxH: canvas.height,
             });
-            try { page.cleanup(); } catch (e) { /* ignore */ }
+            // Keep the page object when the next exported page is the
+            // other half of the same spread.
+            if (!exportUnits[n] || exportUnits[n].pdfPage !== unit.pdfPage) {
+              try { page.cleanup(); } catch (e) { /* ignore */ }
+            }
           }
           btn.textContent = "PDFを作成中…";
           var pdfBytes = buildImagePdf(pages);
@@ -6965,13 +7184,16 @@ t)).default()}catch(e){warn(`JpxImage#getJsModule: ${e}`)}e(a)}static async#E(e,
         $("btn-prev").addEventListener("click", goPrev);
         $("btn-next").addEventListener("click", goNext);
         $("btn-half").addEventListener("click", function () { setHalfMode(!S.halfMode); });
+        $("btn-spread").addEventListener("click", function () {
+          setSpreadMode(S.spreadMode === "auto" ? "on" : S.spreadMode === "on" ? "off" : "auto");
+        });
         $("btn-crop").addEventListener("click", function () {
           S.cropOn = !S.cropOn;
           S.pan = { x: 0, y: 0 };
           S.userZoom = 1;
           S.lastZoomBucket = 0;
           if (isBoundary()) { S.boundaryViews = null; loadCurrentPage(); }
-          else layoutStage();
+          else { S.cropBox = unitView(currentUnit()); layoutStage(); }
           updateFooter();
         });
         $("btn-zoom-out").addEventListener("click", function () {
